@@ -607,11 +607,15 @@ struct ExamScreen: View {
             }
             if part.questions.isEmpty || !part.directions.isEmpty || !part.passages.isEmpty || !(part.visuals ?? []).isEmpty {
                 DisclosureGroup(part.title) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        if !part.directions.isEmpty { reviewText(part.directions) }
-                        ForEach(ExamMaterialBlock.passages(part.passages + part.oral), id: \.offset) { _, text in reviewText(text) }
-                        ForEach(Array((part.visuals ?? []).enumerated()), id: \.offset) { _, visual in QuestionVisualView(visual: visual) }
-                    }.textSelection(.enabled)
+                    if part.skill == "Reading" {
+                        ReviewSourceContent(part: part, store: store)
+                    } else {
+                        VStack(alignment: .leading, spacing: 12) {
+                            if !part.directions.isEmpty { reviewText(part.directions) }
+                            ForEach(ExamMaterialBlock.passages(part.passages + part.oral), id: \.offset) { _, text in reviewText(text) }
+                            ForEach(Array((part.visuals ?? []).enumerated()), id: \.offset) { _, visual in QuestionVisualView(visual: visual) }
+                        }.textSelection(.enabled)
+                    }
                 }
             }
 
@@ -1234,7 +1238,7 @@ struct QuestionReviewActions: View {
     var body: some View {
         HStack {
             Button { destination = .source } label: {
-                Label(String(localized: "全文を見る"), systemImage: "text.magnifyingglass")
+                Label(String(localized: "該当箇所を見る"), systemImage: "text.magnifyingglass")
             }.accessibilityIdentifier("review.source.\(index)")
             Button {
                 destination = .tutor
@@ -1270,8 +1274,29 @@ private struct ReviewSourceSheet: View {
     let part: ExamUnit
     let index: Int?
     let store: StoreOf<StudyFeature>
-    @State private var selection: SelectableStudyText.Entry?
     @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    ReviewSourceContent(part: part, index: index, store: store, scrollProxy: proxy)
+                        .padding()
+                }
+            }
+            .navigationTitle(index.map { "Question \(part.firstQuestionNumber + $0)" } ?? part.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button(String(localized: "完了")) { dismiss() } }
+        }
+    }
+}
+
+struct ReviewSourceContent: View {
+    let part: ExamUnit
+    var index: Int? = nil
+    let store: StoreOf<StudyFeature>
+    var scrollProxy: ScrollViewProxy? = nil
+    @State private var selection: SelectableStudyText.Entry?
     private let localization = Bundle.main.preferredLocalizations.first ?? "en"
     private var translatesReading: Bool { Locale.Language(identifier: localization).languageCode?.identifier != "en" }
     private var question: ReadingSet.Question? { index.map { part.questions[$0] } }
@@ -1290,7 +1315,7 @@ private struct ReviewSourceSheet: View {
             }
         }
     }
-    private var target: Int? {
+    private func target(in paragraphs: [ExamMaterialBlock]) -> Int? {
         guard let quote = question?.evidenceQuote?.trimmingCharacters(in: .whitespacesAndNewlines), !quote.isEmpty else { return nil }
         return paragraphs.firstIndex { block in
             switch block {
@@ -1300,48 +1325,43 @@ private struct ReviewSourceSheet: View {
         }
     }
     var body: some View {
-        NavigationStack {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        if let question {
-                            Text(question.prompt).font(StudyTypography.headline)
-                            ExamMaterialText(text: StudyQuestionLayout(question.instruction).formatted) { fragment, _ in Text(verbatim: fragment) }
-                            ForEach(StudyQuestionLayout(question.prompt).options, id: \.label) { option in Text(option.label + ". " + option.text) }
+        let paragraphs = self.paragraphs
+        let target = self.target(in: paragraphs)
+        VStack(alignment: .leading, spacing: 16) {
+            if let question {
+                Text(question.prompt).font(StudyTypography.headline)
+                ExamMaterialText(text: StudyQuestionLayout(question.instruction).formatted) { fragment, _ in Text(verbatim: fragment) }
+                ForEach(StudyQuestionLayout(question.prompt).options, id: \.label) { option in Text(option.label + ". " + option.text) }
+            }
+            ForEach(Array((part.visuals ?? []).enumerated()), id: \.offset) { _, visual in QuestionVisualView(visual: visual) }
+            ForEach(paragraphs.indices, id: \.self) { i in
+                VStack(alignment: .leading, spacing: 4) {
+                    ExamMaterialText(blocks: [paragraphs[i]]) { fragment, suffix in
+                        if part.skill == "Reading" {
+                            SelectableStudyText(text: fragment, sourceID: "\(part.id)-review-\(i)\(suffix)", onSave: { entry in
+                                store.send(.saveExpression(SavedExpression(expression: entry.expression, source: part.id,
+                                    sourceText: entry.sourceText, meaning: entry.meaning, paper: part, sourceID: entry.sourceID,
+                                    selectionLocation: entry.utf16Range.location, selectionLength: entry.utf16Range.length)))
+                            }, onAsk: { selection = $0 })
+                        } else {
+                            Text(verbatim: fragment).textSelection(.enabled)
                         }
-                        ForEach(Array((part.visuals ?? []).enumerated()), id: \.offset) { _, visual in QuestionVisualView(visual: visual) }
-                        let paragraphs = self.paragraphs
-                        let target = self.target
-                        ForEach(paragraphs.indices, id: \.self) { i in
-                            VStack(alignment: .leading, spacing: 4) {
-                                ExamMaterialText(blocks: [paragraphs[i]]) { fragment, suffix in
-                                    if part.skill == "Reading" {
-                                        SelectableStudyText(text: fragment, sourceID: "\(part.id)-review-\(i)\(suffix)", onSave: { entry in
-                                            store.send(.saveExpression(SavedExpression(expression: entry.expression, source: part.id,
-                                                sourceText: entry.sourceText, meaning: entry.meaning, paper: part, sourceID: entry.sourceID,
-                                                selectionLocation: entry.utf16Range.location, selectionLength: entry.utf16Range.length)))
-                                        }, onAsk: { selection = $0 })
-                                    } else {
-                                        Text(verbatim: fragment).textSelection(.enabled)
-                                    }
-                                }
-                                .accessibilityIdentifier(i == target ? "review.source.target" : "review.source.paragraph")
-                                if part.skill == "Reading", translatesReading, !paragraphs[i].isParagraphLabel {
-                                    ParagraphTranslation(block: paragraphs[i], localization: localization, index: i)
-                                }
-                            }
-                            .padding(8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(i == target ? StudyColors.reading : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-                            .id(i)
-                        }
-                    }.padding()
-                }.task {
-                    await Task.yield()
-                    if let target { proxy.scrollTo(target, anchor: .top) }
+                    }
+                    .accessibilityIdentifier(i == target ? "review.source.target" : "review.source.paragraph")
+                    if part.skill == "Reading", translatesReading, !paragraphs[i].isParagraphLabel {
+                        ParagraphTranslation(block: paragraphs[i], localization: localization, index: i)
+                    }
                 }
-            }.navigationTitle(index.map { "Question \(part.firstQuestionNumber + $0)" } ?? part.title).navigationBarTitleDisplayMode(.inline)
-                .toolbar { Button(String(localized: "完了")) { dismiss() } }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(i == target ? StudyColors.reading : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                .id(i)
+            }
+        }
+        .task {
+            guard let scrollProxy, let target else { return }
+            await Task.yield()
+            scrollProxy.scrollTo(target, anchor: .top)
         }
         .sheet(item: $selection, onDismiss: { store.send(.closeQuestion) }) { entry in
             let context = ([part.title, question?.prompt, entry.sourceText].compactMap { $0 }.joined(separator: "\n\n")

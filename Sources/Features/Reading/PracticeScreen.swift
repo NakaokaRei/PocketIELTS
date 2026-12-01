@@ -28,9 +28,13 @@ struct PracticeScreen: View {
                     }
                     if let set = store.session, !store.loading {
                         Text(set.title).font(StudyTypography.title)
-                        if store.reviewed, let currentPaper { ReadingReviewButton(part: currentPaper, store: store) }
-                        ForEach(set.passages.indices, id: \.self) { i in selectable(set.passages[i], id: "passage-\(i)") }
-                        ForEach(Array((set.visuals ?? []).enumerated()), id: \.offset) { _, visual in QuestionVisualView(visual: visual) }
+                        if store.reviewed, let currentPaper {
+                            ReadingReviewButton(part: currentPaper, store: store)
+                            ReviewSourceContent(part: currentPaper, store: store)
+                        } else {
+                            ForEach(set.passages.indices, id: \.self) { i in selectable(set.passages[i], id: "passage-\(i)") }
+                            ForEach(Array((set.visuals ?? []).enumerated()), id: \.offset) { _, visual in QuestionVisualView(visual: visual) }
+                        }
                         Divider()
                         ForEach(set.questions.indices, id: \.self) { i in
                             let item = set.questions[i]
