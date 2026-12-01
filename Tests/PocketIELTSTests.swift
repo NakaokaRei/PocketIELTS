@@ -1530,10 +1530,14 @@ extension PocketIELTSTests {
         var short = valid
         short.passages = ["Short passage."]
         short.questions.removeLast()
+        short.questions[0].instruction = "Choose NO MORE THAN TWO WORDS AND/OR A NUMBER from the passage."
+        short.questions[0].answers = ["30 minutes", "more than 30 minutes", "over 30 minutes"]
+        #expect(short.questions[0].answersExceedingWordLimit == ["more than 30 minutes"])
         var calls = 0
         let result = try await StudyClient.completeReading(section: 2) { input in
             calls += 1
             if calls == 2 {
+                #expect(input.contains("Question 1: 'more than 30 minutes' exceeds the answer limit"))
                 #expect(input.contains("Expected 2 passages; received 1"))
                 #expect(input.contains("Expected exactly 13 questions; received 12"))
                 #expect(input.contains("at least 680 passage words"))

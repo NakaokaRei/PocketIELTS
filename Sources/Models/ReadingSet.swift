@@ -60,6 +60,21 @@ struct ReadingSet: Codable, Equatable, Sendable {
             let options = StudyQuestionLayout(prompt).options + StudyQuestionLayout(instruction).options
             return options.first { $0.label == label }.map { label + ". " + $0.text } ?? label
         }
+        var answersExceedingWordLimit: [String] {
+            let limitPattern = #/\b(one|two|three|[1-9][0-9]*)\s+words?\b(?:\s+(and\s*/\s*or|and|or)\s+(?:a|one)\s+number\b)?/#
+            guard let limit = instruction.lowercased().firstMatch(of: limitPattern),
+                  let maximum = Int(limit.1) ?? ["one": 1, "two": 2, "three": 3][String(limit.1)] else { return [] }
+            return answers.filter { answer in
+                let tokens = answer.split(whereSeparator: \.isWhitespace)
+                guard let conjunction = limit.2 else { return tokens.count > maximum }
+                let numbers = tokens.filter {
+                    $0.wholeMatch(of: #/[£$€]?\d+(?:[.,:/–-]\d+)*(?:%|st|nd|rd|th)?/#) != nil
+                }.count
+                let words = tokens.count - numbers
+                return words > maximum || numbers > 1 || (conjunction == "or" && numbers > 0 && words > 0)
+            }
+        }
+
         func accepts(_ input: String) -> Bool {
             func normal(_ value: String) -> String {
                 let text = value.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")

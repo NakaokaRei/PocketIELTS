@@ -166,6 +166,9 @@ struct StudyClient: DependencyKey {
         if words < minimumWords { issues.append("Expected at least \(minimumWords) passage words in total; received \(words). Expand the passages, not the instructions or explanations.") }
         if set.questions.count != questions { issues.append("Expected exactly \(questions) questions; received \(set.questions.count).") }
         for (index, question) in set.questions.enumerated() {
+            for answer in question.answersExceedingWordLimit {
+                issues.append("Question \(index + 1): '\(answer)' exceeds the answer limit in '\(question.instruction)'. Rewrite the question so the full, precise answer fits, and update its key and explanation.")
+            }
             if [question.prompt, question.instruction, question.explanation].contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) || question.answers.isEmpty || question.answers.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
                 issues.append("Question \(index + 1) needs nonempty instructions, prompt, accepted answers and explanation.")
             }
@@ -175,7 +178,7 @@ struct StudyClient: DependencyKey {
 
     private static let receptiveQuestionGuidance = """
     For questions testing meaning, rephrase the decisive clue in the stem, heading or options. Vary the relationship naturally: a concrete example can support a general description, or the same condition can be expressed with a different sentence structure. Before returning the exercise, check whether copying a distinctive phrase beside the gap or into the correct option gives the answer away; revise those clues while keeping one defensible answer.
-    Keep natural direct-recall items for names, times, prices and labels. When the instructions require words from the source, the missing answer itself must occur there and fit the word limit. Where interpreting wording matters, use the explanation to connect the actual English wording in the task to the actual wording in the source. For NOT GIVEN, explain which information is missing.
+    Keep natural direct-recall items for names, times, prices and labels. When the instructions require words from the source, the missing answer itself must occur there and fit the word limit. Count every word in each accepted answer, including qualifiers such as "more than". If a qualifier would exceed the limit, put the condition in the question and ask for the threshold. Where interpreting wording matters, use the explanation to connect the actual English wording in the task to the actual wording in the source. For NOT GIVEN, explain which information is missing.
     """
 
     static func generateUnit(like template: ExamUnit) async throws -> ExamUnit {
@@ -226,6 +229,7 @@ struct StudyClient: DependencyKey {
               template.directions.isEmpty || !result.directions.isEmpty,
               result.questions.count == template.questions.count,
               result.questions.allSatisfy({ !$0.prompt.isEmpty && !$0.answers.isEmpty && !$0.explanation.isEmpty }),
+              result.questions.allSatisfy({ $0.answersExceedingWordLimit.isEmpty }),
               template.audio == nil || !(result.audio ?? "").isEmpty,
               template.passages.isEmpty || !result.passages.isEmpty,
               template.oral.isEmpty || !result.oral.isEmpty else {
