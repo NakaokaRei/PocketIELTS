@@ -234,36 +234,61 @@ struct HomeScreen: View {
 struct ProgressScreen: View {
     let store: StoreOf<StudyFeature>
     var body: some View {
+        let allRecords = store.records
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 Text(String(localized: "いまのレベル")).font(StudyTypography.japaneseTitle(30))
                 VStack(alignment: .leading, spacing: 22) {
                     Text(String(localized: "推定 IELTS Overall")).font(StudyTypography.headline).foregroundStyle(StudyColors.reading)
-                    HStack { Text(StudyBand.label(StudyBand.overall(store.records))).font(StudyTypography.roundedTitle(30)); Spacer(); Text("CEFR  " + StudyBand.cefr(StudyBand.overall(store.records))).bold() }
+                    HStack { Text(StudyBand.label(StudyBand.overall(allRecords))).font(StudyTypography.roundedTitle(30)); Spacer(); Text("CEFR  " + StudyBand.cefr(StudyBand.overall(allRecords))).bold() }
                 }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
                     .foregroundStyle(.white).background(StudyColors.levelCard, in: RoundedRectangle(cornerRadius: 20))
                 Text(String(localized: "技能別の推定バンド")).font(StudyTypography.heading)
                 ForEach(["Reading", "Listening", "Writing", "Speaking"], id: \.self) { skill in
-                    let records = store.records.filter { $0.skill == skill }
+                    let records = allRecords.filter { $0.skill == skill }
                     let total = records.reduce(0) { $0 + $1.total }
                     let correct = records.reduce(0) { $0 + $1.correct }
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Text(skill).bold(); Spacer()
-                            Text(StudyBand.label(StudyBand.skill(skill, records: store.records)))
+                            Text(skill).bold()
+                            Text(StudyBand.label(StudyBand.skill(skill, records: records)))
                                 .foregroundStyle(StudyColors.secondaryText)
                         }
-                        ProgressView(value: (StudyBand.skill(skill, records: store.records) ?? 0) / 9)
+                        ProgressView(value: (StudyBand.skill(skill, records: records) ?? 0) / 9)
                         Text(total > 0 ? String(format: String(localized: "%@ / %@問 正解"), String(correct), String(total)) : String(format: String(localized: "%@回練習"), String(records.count))).font(StudyTypography.caption).foregroundStyle(StudyColors.secondaryText)
+                        let byPart = Dictionary(grouping: records) { record in
+                            record.paper.map(SavedPaperGrouping.part) ?? String(localized: "その他")
+                        }
+                        let parts = SavedPaperGrouping.parts(for: skill)
+                        let other = String(localized: "その他")
+                        ForEach(parts + (byPart[other] == nil ? [] : [other]), id: \.self) { part in
+                            let attempts = byPart[part] ?? []
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(verbatim: part).fontWeight(.semibold)
+                                if skill == "Reading" || skill == "Listening" {
+                                    let summary = PartAccuracy(records: attempts)
+                                    let score = String(format: String(localized: "%@ / %@問 正解"),
+                                                       String(summary.correct), String(summary.answered))
+                                    let accuracy = String(format: String(localized: "Accuracy %@"),
+                                                          summary.rate?.formatted(.percent.precision(.fractionLength(0))) ?? "—")
+                                    Text(verbatim: "\(score)  ·  \(accuracy)")
+                                } else {
+                                    Text(String(format: String(localized: "%@回練習"), String(attempts.count)))
+                                }
+                            }
+                            .font(StudyTypography.subheadline)
+                            .padding(.vertical, 3)
+                            .accessibilityElement(children: .combine)
+                        }
                     }
                 }
                 Text(String(localized: "直近の演習からの学習用推定です。Reading・Listeningは10問以上、Writing・SpeakingはAI講評があると表示します。Speakingの発音・音声の流暢さは含みません。公式スコアではありません。"))
                     .font(StudyTypography.footnote).foregroundStyle(StudyColors.secondaryText)
                 Text(String(localized: "学習履歴")).font(StudyTypography.heading)
-                if store.records.isEmpty && store.results.isEmpty {
+                if allRecords.isEmpty && store.results.isEmpty {
                     ContentUnavailableView(String(localized: "学習記録はまだありません"), systemImage: "chart.bar")
                 }
-                ForEach(store.records) { result in
+                ForEach(allRecords) { result in
                     StudyLink { ResultDetailScreen(result: result, store: store) } label: {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(result.skill + (result.isMock ? String(localized: " · 模擬テスト") : "")).font(StudyTypography.caption).foregroundStyle(StudyColors.accent)
@@ -408,14 +433,37 @@ struct ResultDetailScreen: View {
     }
 }
 
+struct PartAccuracy {
+    var answered = 0
+    var correct = 0
+    var rate: Double? { answered > 0 ? Double(correct) / Double(answered) : nil }
+
+    init(records: [StudyResult]) {
+        for record in records {
+            // Older results only saved the score and the number of graded questions.
+            answered += record.questionAnswers?.filter {
+                !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }.count ?? record.total
+            correct += record.correct
+        }
+    }
+}
+
 enum SavedPaperGrouping {
     static let skills = ["Reading", "Listening", "Writing", "Speaking"]
+    static func parts(for skill: String) -> [String] {
+        switch skill {
+        case "Reading": return (1...3).map { "Section \($0)" }
+        case "Listening": return (1...4).map { "Part \($0)" }
+        case "Speaking": return (1...3).map { "Part \($0)" }
+        case "Writing": return (1...2).map { "Task \($0)" }
+        default: return []
+        }
+    }
+
     static func part(_ paper: ExamUnit) -> String {
         let prefix = paper.id.components(separatedBy: " · ")[0]
-        let noun = paper.skill == "Reading" ? "Section" : paper.skill == "Writing" ? "Task" : "Part"
-        let count = paper.skill == "Reading" || paper.skill == "Speaking" ? 3 : paper.skill == "Writing" ? 2 : 4
-        for index in 1...count where prefix.hasSuffix("\(noun) \(index)") { return "\(noun) \(index)" }
-        return String(localized: "その他")
+        return parts(for: paper.skill).first { prefix.hasSuffix($0) } ?? String(localized: "その他")
     }
 }
 
